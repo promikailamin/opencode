@@ -1,0 +1,63 @@
+name: OpenCode Remote Pairing
+
+on:
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+jobs:
+    opencode:
+        runs-on: ubuntu-latest
+        timeout-minutes: 360
+
+        steps:
+            - name: Install Node.js
+              uses: actions/setup-node@v4
+              with:
+                  node-version: 22
+
+            - name: Install OpenCode
+              run: npm install -g opencode-ai@latest
+
+            - name: Configure OpenCode
+              run: |
+                  mkdir -p "$HOME/.config/opencode"
+
+                  cat > "$HOME/.config/opencode/service.json" <<'EOF'
+                  {
+                      "remoteAccepted": true
+                  }
+                  EOF
+
+            - name: Start Remote Pairing Loop
+              shell: bash
+              run: |
+                  set +e
+
+                  echo "Starting OpenCode remote pairing..."
+
+                  end_time=$((SECONDS + 21540))
+
+                  while (( SECONDS < end_time )); do
+                      echo ""
+                      echo "======================================"
+                      echo "Generating remote pairing link..."
+                      echo "======================================"
+
+                      output=$(opencode pair --remote --yes 2>&1)
+                      exit_code=$?
+
+                      echo "$output"
+                      echo "Exit code: $exit_code"
+
+                      if (( SECONDS >= end_time )); then
+                          break
+                      fi
+
+                      echo "Next attempt in 240 seconds..."
+                      sleep 240
+                  done
+
+                  echo "6-hour session completed."
+                  
