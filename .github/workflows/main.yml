@@ -12,13 +12,19 @@ jobs:
         timeout-minutes: 360
 
         steps:
-            - name: Install Node.js
-              uses: actions/setup-node@v4
-              with:
-                  node-version: 22
+            - name: Install OpenCode Official Binary
+              shell: bash
+              run: |
+                  curl -fsSL https://opencode.ai/v2/install | bash
 
-            - name: Install OpenCode
-              run: npm install -g opencode-ai@latest
+                  echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
+
+                  export PATH="$HOME/.opencode/bin:$PATH"
+
+                  opencode --version
+
+                  echo "Checking pair command..."
+                  opencode pair --help
 
             - name: Configure OpenCode
               run: |
