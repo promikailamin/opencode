@@ -45,7 +45,7 @@ jobs:
                       echo "Generating remote pairing link..."
                       echo "======================================"
 
-                      output=$(opencode pair --remote --yes 2>&1)
+                      output=$(opencode pair --remote 2>&1)
                       exit_code=$?
 
                       echo "$output"
