@@ -1,3 +1,4 @@
+
 name: OpenCode Remote Pairing
 
 on:
@@ -12,21 +13,24 @@ jobs:
         timeout-minutes: 360
 
         steps:
-            - name: Install OpenCode Official Binary
+            - name: Install Node.js
+              uses: actions/setup-node@v4
+              with:
+                  node-version: 22
+
+            - name: Install OpenCode CLI v2
               shell: bash
               run: |
-                  curl -fsSL https://opencode.ai/v2/install | bash
+                  npm install -g @opencode/cli@latest
 
-                  echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
-
-                  export PATH="$HOME/.opencode/bin:$PATH"
-
+                  echo "OpenCode version:"
                   opencode --version
 
-                  echo "Checking pair command..."
+                  echo "Checking remote pairing..."
                   opencode pair --help
 
             - name: Configure OpenCode
+              shell: bash
               run: |
                   mkdir -p "$HOME/.config/opencode"
 
@@ -38,10 +42,6 @@ jobs:
 
             - name: Start Remote Pairing Loop
               shell: bash
-              env:
-                  PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
-                  GH_TOKEN: ${{ secrets.PAT_TOKEN }}
-                  GITHUB_TOKEN: ${{ secrets.PAT_TOKEN }}
               run: |
                   set +e
 
@@ -70,4 +70,3 @@ jobs:
                   done
 
                   echo "6-hour session completed."
-                  
