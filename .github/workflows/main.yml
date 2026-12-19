@@ -42,6 +42,10 @@ jobs:
 
             - name: Start Remote Pairing Loop
               shell: bash
+              env:
+                  PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+                  GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+                  GITHUB_TOKEN: ${{ secrets.PAT_TOKEN }}
               run: |
                   set +e
 
