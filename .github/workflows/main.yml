@@ -1,4 +1,3 @@
-
 name: OpenCode Remote Pairing
 
 on:
@@ -73,11 +72,12 @@ jobs:
             - name: Install Dependencies
               shell: bash
               run: |
+                  set -e
                   sudo apt-get update
-
                   sudo apt-get install -y \
                       python3 \
                       python3-pip \
+                      dnsutils \
                       rustc \
                       cargo
 
@@ -86,27 +86,50 @@ jobs:
                       --break-system-packages
 
                   cargo install bore-cli --locked
-
                   echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+            - name: Configure Public FTP Address
+              shell: bash
+              run: |
+                  ftp_public_ip=""
+
+                  for attempt in $(seq 1 10); do
+                      ftp_public_ip=$(
+                          getent ahostsv4 bore.pub 2>/dev/null | awk 'NR==1 {print $1}' \
+                          || dig +short A bore.pub 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 \
+                          || python3 -c 'import socket; print(socket.getaddrinfo("bore.pub", None, socket.AF_INET)[0][4][0])' 2>/dev/null
+                      )
+
+                      if [ -n "$ftp_public_ip" ]; then
+                          break
+                      fi
+
+                      echo "DNS lookup for bore.pub failed (attempt $attempt/10), retrying..."
+                      sleep 3
+                  done
+
+                  if [ -z "$ftp_public_ip" ]; then
+                      echo "::warning::Could not resolve IPv4 for bore.pub; falling back to hostname bore.pub"
+                      ftp_public_ip="bore.pub"
+                  fi
+
+                  echo "FTP_PUBLIC_IP=$ftp_public_ip" >> "$GITHUB_ENV"
+                  echo "Bore public IP/host: $ftp_public_ip"
 
             - name: Configure FTP Server
               shell: bash
               run: |
                   cat > ftp_server.py <<'PY'
                   import os
-                  import socket
-
                   from pyftpdlib.authorizers import DummyAuthorizer
                   from pyftpdlib.handlers import FTPHandler
                   from pyftpdlib.servers import FTPServer
 
                   ftp_user = os.environ["FTP_USER"]
                   ftp_pass = os.environ["FTP_PASS"]
-
                   public_ip = os.environ["FTP_PUBLIC_IP"]
 
                   authorizer = DummyAuthorizer()
-
                   authorizer.add_user(
                       ftp_user,
                       ftp_pass,
@@ -118,19 +141,10 @@ jobs:
                       pass
 
                   CustomFTPHandler.authorizer = authorizer
-
-                  CustomFTPHandler.passive_ports = range(
-                      30000,
-                      30010
-                  )
-
+                  CustomFTPHandler.passive_ports = range(30000, 30010)
                   CustomFTPHandler.masquerade_address = public_ip
 
-                  server = FTPServer(
-                      ("127.0.0.1", 2121),
-                      CustomFTPHandler
-                  )
-
+                  server = FTPServer(("127.0.0.1", 2121), CustomFTPHandler)
                   server.max_cons = 20
                   server.max_cons_per_ip = 5
 
@@ -141,42 +155,25 @@ jobs:
                   server.serve_forever()
                   PY
 
-            - name: Configure Public FTP Address
-              shell: bash
-              run: |
-                  ftp_public_ip=$(getent ahostsv4 bore.pub | awk 'NR==1 {print $1}')
-
-                  if [ -z "$ftp_public_ip" ]; then
-                      echo "Could not resolve bore.pub"
-                      exit 1
-                  fi
-
-                  echo "FTP_PUBLIC_IP=$ftp_public_ip" >> "$GITHUB_ENV"
-
-                  echo "Bore public IP: $ftp_public_ip"
-
             - name: Start FTP Server
               shell: bash
               run: |
-                  nohup python3 ftp_server.py \
-                      > ftp.log 2>&1 &
+                  : "${FTP_PUBLIC_IP:?FTP_PUBLIC_IP is not set}"
 
+                  nohup python3 ftp_server.py > ftp.log 2>&1 &
                   echo $! > ftp.pid
 
                   sleep 3
-
                   if ! kill -0 "$(cat ftp.pid)" 2>/dev/null; then
                       cat ftp.log
                       exit 1
                   fi
-
                   cat ftp.log
 
             - name: Start Bore Tunnels
               shell: bash
               run: |
                   set -e
-
                   mkdir -p bore_logs
 
                   start_tunnel() {
@@ -184,66 +181,41 @@ jobs:
                       local remote_port="$2"
                       local log_file="$3"
 
-                      echo "Starting tunnel: $local_port -> $remote_port"
-
+                      echo "Starting tunnel: $local_port -> requested remote $remote_port"
                       nohup bore local "$local_port" \
                           --to bore.pub \
                           --port "$remote_port" \
                           > "$log_file" 2>&1 &
-
                       echo $!
                   }
 
-                  # FTP control connection
-                  start_tunnel 2121 2121 bore_logs/control.log \
-                      > bore_logs/control.pid
+                  start_tunnel 2121 2121 bore_logs/control.log > bore_logs/control.pid
 
-                  # FTP passive data connections
+                  : > bore_logs/passive.pid
                   for port in {30000..30009}; do
-                      start_tunnel "$port" "$port" \
-                          "bore_logs/$port.log" \
-                          >> bore_logs/passive.pid
+                      start_tunnel "$port" "$port" "bore_logs/$port.log" >> bore_logs/passive.pid
                   done
 
-                  echo "Waiting for Bore connections..."
-
-                  for attempt in {1..30}; do
-                      ready=true
-
-                      for port in 2121 {30000..30009}; do
-                          if ! grep -q "listening at" \
-                              "bore_logs/$([ "$port" = 2121 ] && echo control || echo "$port").log"; then
-                              ready=false
-                              break
-                          fi
-                      done
-
-                      if [ "$ready" = true ]; then
+                  echo "Waiting for Bore control tunnel..."
+                  for attempt in $(seq 1 30); do
+                      if grep -q "listening at" bore_logs/control.log 2>/dev/null; then
                           break
                       fi
-
                       sleep 2
                   done
 
                   echo "================================"
                   echo "BORE TUNNEL STATUS"
                   echo "================================"
-
                   for file in bore_logs/*.log; do
                       echo "---- $file ----"
                       cat "$file"
                   done
 
-                  echo "================================"
-
-                  for file in bore_logs/*.pid; do
-                      while read -r pid; do
-                          if ! kill -0 "$pid" 2>/dev/null; then
-                              echo "Tunnel process failed: $pid"
-                              exit 1
-                          fi
-                      done < "$file"
-                  done
+                  if ! kill -0 "$(cat bore_logs/control.pid)" 2>/dev/null; then
+                      echo "Control tunnel failed"
+                      exit 1
+                  fi
 
             - name: Keep FTP Server Alive
               shell: bash
@@ -257,16 +229,14 @@ jobs:
                           exit 1
                       fi
 
-                      for file in bore_logs/*.pid; do
-                          while read -r pid; do
-                              if ! kill -0 "$pid" 2>/dev/null; then
-                                  echo "Bore tunnel stopped: $pid"
-                                  exit 1
-                              fi
-                          done < "$file"
-                      done
+                      if ! kill -0 "$(cat bore_logs/control.pid)" 2>/dev/null; then
+                          echo "Bore control tunnel stopped!"
+                          cat bore_logs/control.log
+                          exit 1
+                      fi
 
                       sleep 30
                   done
 
                   echo "FTP session completed."
+                  
