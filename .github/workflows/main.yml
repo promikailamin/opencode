@@ -13,7 +13,7 @@ jobs:
 
         steps:
             - name: Checkout Repository
-              uses: actions/checkout@v4
+              uses: actions/checkout@v6
 
             - name: Install OpenCode
               shell: bash
@@ -61,101 +61,15 @@ jobs:
         runs-on: ubuntu-latest
         timeout-minutes: 360
 
-        env:
-            FTP_USER: ${{ secrets.FTP_USER }}
-            FTP_PASS: ${{ secrets.FTP_PASS }}
-
         steps:
             - name: Checkout Repository
-              uses: actions/checkout@v4
+              uses: actions/checkout@v6
 
-            - name: Connect to Tailscale
-              uses: tailscale/github-action@v4
+            - name: Open SFTP/SSH debug session
+              if: ${{ always() }} # Or use failure() to only trigger when a step fails
+              uses: owenthereal/action-upterm@v2
               with:
-                authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
-                tags: tag:ci
-
-            - name: Install Dependencies
-              shell: bash
-              run: |
-                  set -e
-                  sudo apt-get update
-                  sudo apt-get install -y python3 python3-pip
-                  python3 -m pip install pyftpdlib --break-system-packages
-
-            - name: Configure FTP Server
-              shell: bash
-              run: |
-                  cat > ftp_server.py <<'PY'
-                  import os
-
-                  from pyftpdlib.authorizers import DummyAuthorizer
-                  from pyftpdlib.handlers import FTPHandler
-                  from pyftpdlib.servers import FTPServer
-
-                  ftp_user = os.environ["FTP_USER"]
-                  ftp_pass = os.environ["FTP_PASS"]
-                  ts_ip = os.environ["TS_IP"]
-
-                  authorizer = DummyAuthorizer()
-                  authorizer.add_user(
-                      ftp_user,
-                      ftp_pass,
-                      os.getcwd(),
-                      perm="elradfmwMT"
-                  )
-
-                  class CustomFTPHandler(FTPHandler):
-                      pass
-
-                  CustomFTPHandler.authorizer = authorizer
-                  CustomFTPHandler.passive_ports = range(30000, 30010)
-                  CustomFTPHandler.masquerade_address = ts_ip
-
-                  server = FTPServer((ts_ip, 2121), CustomFTPHandler)
-                  server.max_cons = 20
-                  server.max_cons_per_ip = 5
-
-                  print(f"FTP server: {ts_ip}:2121")
-                  print("Passive ports: 30000-30009")
-
-                  server.serve_forever()
-                  PY
-
-            - name: Start FTP Server
-              shell: bash
-              run: |
-                  set -e
-                  ts_ip=$(tailscale ip -4 | head -n1)
-                  if [ -z "$ts_ip" ]; then
-                      echo "Could not read Tailscale IPv4 address"
-                      exit 1
-                  fi
-                  echo "TS_IP=$ts_ip" >> "$GITHUB_ENV"
-
-                  TS_IP="$ts_ip" nohup python3 ftp_server.py > ftp.log 2>&1 &
-                  echo $! > ftp.pid
-
-                  sleep 3
-                  if ! kill -0 "$(cat ftp.pid)" 2>/dev/null; then
-                      cat ftp.log
-                      exit 1
-                  fi
-                  cat ftp.log
-
-            - name: Keep FTP Server Alive
-              shell: bash
-              run: |
-                  end_time=$((SECONDS + 21500))
-
-                  while (( SECONDS < end_time )); do
-                      if ! kill -0 "$(cat ftp.pid)" 2>/dev/null; then
-                          echo "FTP server stopped!"
-                          cat ftp.log
-                          exit 1
-                      fi
-                      sleep 30
-                  done
-
-                  echo "FTP session completed."
-                  
+                limit-access-to-actor: true
+                full-access: true
+                wait-ti
+                meout-minutes: 15
