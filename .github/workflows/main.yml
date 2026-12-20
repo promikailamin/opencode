@@ -13,23 +13,16 @@ jobs:
         timeout-minutes: 360
 
         steps:
-            - name: Install Node.js
-              uses: actions/setup-node@v4
-              with:
-                  node-version: 22
+            - name: Checkout Repository
+              uses: actions/checkout@v4
 
-            - name: Install OpenCode CLI v2
+            - name: Install OpenCode Official Binary
               shell: bash
               run: |
-                  npm install -g @opencode/cli@latest
+                  curl -fsSL https://opencode.ai/v2/install | bash
+                  echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
 
-                  echo "OpenCode version:"
-                  opencode --version
-
-                  echo "Checking remote pairing..."
-                  opencode pair --help
-
-            - name: Configure OpenCode
+            - name: Configure OpenCode Remote Service
               shell: bash
               run: |
                   mkdir -p "$HOME/.config/opencode"
@@ -84,21 +77,25 @@ jobs:
               uses: actions/checkout@v4
 
             - name: Install FTP Server
+              shell: bash
               run: |
                   python3 -m pip install pyftpdlib --break-system-packages
 
             - name: Configure FTP Server
+              shell: bash
               env:
                   FTP_USER: ${{ secrets.FTP_USER }}
                   FTP_PASS: ${{ secrets.FTP_PASS }}
               run: |
                   cat > ftp_server.py <<'PY'
                   import os
+
                   from pyftpdlib.authorizers import DummyAuthorizer
                   from pyftpdlib.handlers import FTPHandler
                   from pyftpdlib.servers import FTPServer
 
                   authorizer = DummyAuthorizer()
+
                   authorizer.add_user(
                       os.environ["FTP_USER"],
                       os.environ["FTP_PASS"],
@@ -109,19 +106,45 @@ jobs:
                   handler = FTPHandler
                   handler.authorizer = authorizer
                   handler.passive_ports = range(30000, 30010)
+                  handler.masquerade_address = os.environ.get(
+                      "FTP_PUBLIC_IP"
+                  )
 
                   server = FTPServer(("127.0.0.1", 2121), handler)
+                  server.max_cons = 20
+                  server.max_cons_per_ip = 5
+
+                  print("FTP server listening on 127.0.0.1:2121")
                   server.serve_forever()
                   PY
 
             - name: Start FTP Server
+              shell: bash
               run: |
                   nohup python3 ftp_server.py > ftp.log 2>&1 &
+                  echo $! > ftp.pid
+
                   sleep 3
 
-            - name: Expose FTP Through Serveo
+                  if ! kill -0 "$(cat ftp.pid)" 2>/dev/null; then
+                      cat ftp.log
+                      exit 1
+                  fi
+
+                  cat ftp.log
+
+            - name: Install SSH Client
+              shell: bash
               run: |
-                  ssh -N \
+                  sudo apt-get update
+                  sudo apt-get install -y openssh-client
+
+            - name: Expose FTP Through Serveo
+              shell: bash
+              run: |
+                  echo "Starting Serveo FTP tunnel..."
+
+                  ssh -N -T \
                     -o ServerAliveInterval=30 \
                     -o ServerAliveCountMax=3 \
                     -o ExitOnForwardFailure=yes \
@@ -137,5 +160,5 @@ jobs:
                     -R 30007:localhost:30007 \
                     -R 30008:localhost:30008 \
                     -R 30009:localhost:30009 \
-                    s
-                  erveo.net
+                    serveo.net
+                  
