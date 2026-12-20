@@ -69,12 +69,18 @@ jobs:
             - name: Checkout Repository
               uses: actions/checkout@v4
 
+            - name: Connect to Tailscale
+              uses: tailscale/github-action@v4
+              with:
+                authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+                tags: tag:ci
+
             - name: Install Dependencies
               shell: bash
               run: |
                   set -e
                   sudo apt-get update
-                  sudo apt-get install -y python3 python3-pip openssh-client
+                  sudo apt-get install -y python3 python3-pip
                   python3 -m pip install pyftpdlib --break-system-packages
 
             - name: Configure FTP Server
@@ -89,6 +95,7 @@ jobs:
 
                   ftp_user = os.environ["FTP_USER"]
                   ftp_pass = os.environ["FTP_PASS"]
+                  ts_ip = os.environ["TS_IP"]
 
                   authorizer = DummyAuthorizer()
                   authorizer.add_user(
@@ -103,12 +110,13 @@ jobs:
 
                   CustomFTPHandler.authorizer = authorizer
                   CustomFTPHandler.passive_ports = range(30000, 30010)
+                  CustomFTPHandler.masquerade_address = ts_ip
 
-                  server = FTPServer(("127.0.0.1", 2121), CustomFTPHandler)
+                  server = FTPServer((ts_ip, 2121), CustomFTPHandler)
                   server.max_cons = 20
                   server.max_cons_per_ip = 5
 
-                  print("FTP server: 127.0.0.1:2121")
+                  print(f"FTP server: {ts_ip}:2121")
                   print("Passive ports: 30000-30009")
 
                   server.serve_forever()
@@ -117,7 +125,15 @@ jobs:
             - name: Start FTP Server
               shell: bash
               run: |
-                  nohup python3 ftp_server.py > ftp.log 2>&1 &
+                  set -e
+                  ts_ip=$(tailscale ip -4 | head -n1)
+                  if [ -z "$ts_ip" ]; then
+                      echo "Could not read Tailscale IPv4 address"
+                      exit 1
+                  fi
+                  echo "TS_IP=$ts_ip" >> "$GITHUB_ENV"
+
+                  TS_IP="$ts_ip" nohup python3 ftp_server.py > ftp.log 2>&1 &
                   echo $! > ftp.pid
 
                   sleep 3
@@ -127,10 +143,9 @@ jobs:
                   fi
                   cat ftp.log
 
-            - name: Run Pinggy Tunnel (Auto-Reconnect)
+            - name: Keep FTP Server Alive
               shell: bash
               run: |
-                  set +e
                   end_time=$((SECONDS + 21500))
 
                   while (( SECONDS < end_time )); do
@@ -139,38 +154,7 @@ jobs:
                           cat ftp.log
                           exit 1
                       fi
-
-                      echo "Starting Pinggy TCP tunnel for 127.0.0.1:2121..."
-                      rm -f pinggy.log
-
-                      ssh -p 443 \
-                          -o StrictHostKeyChecking=no \
-                          -o UserKnownHostsFile=/dev/null \
-                          -o ServerAliveInterval=30 \
-                          -o ExitOnForwardFailure=yes \
-                          -R0:127.0.0.1:2121 \
-                          tcp@free.pinggy.io \
-                          > pinggy.log 2>&1 &
-                      tunnel_pid=$!
-
-                      for attempt in $(seq 1 15); do
-                          if grep -qE "tcp://|free\.pinggy\.io|a\.pinggy" pinggy.log 2>/dev/null; then
-                              break
-                          fi
-                          sleep 2
-                      done
-
-                      echo "================================"
-                      echo "PINGGY TUNNEL ADDRESS"
-                      cat pinggy.log
-                      echo "================================"
-
-                      # Free Pinggy tunnels expire after 60 minutes; rotate at 55 minutes
-                      sleep 3300
-
-                      if kill -0 "$tunnel_pid" 2>/dev/null; then
-                          kill "$tunnel_pid" || true
-                      fi
+                      sleep 30
                   done
 
                   echo "FTP session completed."
