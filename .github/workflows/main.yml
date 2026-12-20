@@ -62,13 +62,9 @@ jobs:
         timeout-minutes: 360
 
         steps:
-            - name: Checkout Repository
-              uses: actions/checkout@v6
-
-            - name: Open SFTP/SSH debug session
-              if: ${{ always() }} # Or use failure() to only trigger when a step fails
+            - name: Setup Upterm SFTP session
               uses: owenthereal/action-upterm@v2
               with:
-                limit-access-to-actor: true
-                full-access: true
-                wait-timeout-minutes: 15
+                  limit-access-to-actor: true
+                  full-access: true
+                  wait-timeout-minutes: 15
