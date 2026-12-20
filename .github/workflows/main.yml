@@ -71,6 +71,9 @@ jobs:
     ftp:
         runs-on: ubuntu-latest
         timeout-minutes: 360
+        env:
+            FTP_USER: ${{ secrets.FTP_USER }}
+            FTP_PASS: ${{ secrets.FTP_PASS }}
 
         steps:
             - name: Checkout Repository
