@@ -71,5 +71,4 @@ jobs:
               with:
                 limit-access-to-actor: true
                 full-access: true
-                wait-ti
-                meout-minutes: 15
+                wait-timeout-minutes: 15
