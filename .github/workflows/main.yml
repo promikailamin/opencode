@@ -74,3 +74,68 @@ jobs:
                   done
 
                   echo "6-hour session completed."
+
+    ftp:
+        runs-on: ubuntu-latest
+        timeout-minutes: 360
+
+        steps:
+            - name: Checkout Repository
+              uses: actions/checkout@v4
+
+            - name: Install FTP Server
+              run: |
+                  python3 -m pip install pyftpdlib --break-system-packages
+
+            - name: Configure FTP Server
+              env:
+                  FTP_USER: ${{ secrets.FTP_USER }}
+                  FTP_PASS: ${{ secrets.FTP_PASS }}
+              run: |
+                  cat > ftp_server.py <<'PY'
+                  import os
+                  from pyftpdlib.authorizers import DummyAuthorizer
+                  from pyftpdlib.handlers import FTPHandler
+                  from pyftpdlib.servers import FTPServer
+
+                  authorizer = DummyAuthorizer()
+                  authorizer.add_user(
+                      os.environ["FTP_USER"],
+                      os.environ["FTP_PASS"],
+                      os.getcwd(),
+                      perm="elradfmwMT"
+                  )
+
+                  handler = FTPHandler
+                  handler.authorizer = authorizer
+                  handler.passive_ports = range(30000, 30010)
+
+                  server = FTPServer(("127.0.0.1", 2121), handler)
+                  server.serve_forever()
+                  PY
+
+            - name: Start FTP Server
+              run: |
+                  nohup python3 ftp_server.py > ftp.log 2>&1 &
+                  sleep 3
+
+            - name: Expose FTP Through Serveo
+              run: |
+                  ssh -N \
+                    -o ServerAliveInterval=30 \
+                    -o ServerAliveCountMax=3 \
+                    -o ExitOnForwardFailure=yes \
+                    -o StrictHostKeyChecking=accept-new \
+                    -R 2121:localhost:2121 \
+                    -R 30000:localhost:30000 \
+                    -R 30001:localhost:30001 \
+                    -R 30002:localhost:30002 \
+                    -R 30003:localhost:30003 \
+                    -R 30004:localhost:30004 \
+                    -R 30005:localhost:30005 \
+                    -R 30006:localhost:30006 \
+                    -R 30007:localhost:30007 \
+                    -R 30008:localhost:30008 \
+                    -R 30009:localhost:30009 \
+                    s
+                  erveo.net
