@@ -20,17 +20,6 @@ jobs:
             - name: Checkout Repository
               uses: actions/checkout@v6
 
-            # Temporary test: the tunnel token and password are public here, so PAT_TOKEN is not passed to OpenCode.
-            - name: Check required secrets
-              env:
-                  OPENCODE_PASSWORD: password
-                  MYTUNNEL_TOKEN_B64: ASAAAAAAAAAAZ/cnVYk+YiSa3EfmqPBGnzmJeuPH0wADFHlFrlu504gBAAAAAAAAAA4AAAAAAAAAX19ub190dW5uZWxzX18AAAAAAB3SL2sAAAAAHXmmawAAAADDaswunfSlaPYkZMuqprzOIAAAAAAAAABGumLyrS8+WisN2UBXC1Jtuj7Utg0RKh9DjUA9PUQ+Iw==
-              run: |
-                  if [[ -z "$MYTUNNEL_TOKEN_B64" ]]; then
-                      echo "::error::The tunnel token is empty."
-                      exit 1
-                  fi
-
             - name: Install OpenCode and 21tunnel
               run: |
                   curl -fsSL https://opencode.ai/v2/install | bash
@@ -71,11 +60,24 @@ jobs:
 
             - name: Run 21tunnel
               env:
-                  MYTUNNEL_TOKEN_B64: ASAAAAAAAAAAZ/cnVYk+YiSa3EfmqPBGnzmJeuPH0wADFHlFrlu504gBAAAAAAAAAA4AAAAAAAAAX19ub190dW5uZWxzX18AAAAAAB3SL2sAAAAAHXmmawAAAADDaswunfSlaPYkZMuqprzOIAAAAAAAAABGumLyrS8+WisN2UBXC1Jtuj7Utg0RKh9DjUA9PUQ+Iw==
+                  MYTUNNEL_API_KEY: ${{ secrets.MYTUNNEL_MASTER_KEY }}
               run: |
-                  token_file="$RUNNER_TEMP/mytunnel.token"
-                  (umask 077; printf '%s' "$MYTUNNEL_TOKEN_B64" | base64 -d > "$token_file")
-                  unset MYTUNNEL_TOKEN_B64
+                  if [[ -z "$MYTUNNEL_API_KEY" ]]; then
+                      echo "::error::Add the MYTUNNEL_MASTER_KEY secret."
+                      exit 1
+                  fi
+
+                  # A master key cannot open tunnels, so mint a 6 hour child key.
+                  mytunnel projects create opencode "OpenCode" > /dev/null 2>&1 || true
+                  out=$(mytunnel projects keys mint opencode --ttl 6 --output-env 2>&1)
+                  child=$(printf '%s\n' "$out" | grep -oE "mtk_[A-Za-z0-9_-]+" | grep -v '^mtk_master_' | head -n 1)
+                  if [[ -z "$child" ]]; then
+                      echo "::error::Could not mint a child key."
+                      printf '%s\n' "$out" | sed -E 's/mtk_[A-Za-z0-9_-]+/mtk_***/g'
+                      exit 1
+                  fi
+                  echo "::add-mask::$child"
+                  export MYTUNNEL_API_KEY="$child"
 
                   echo "Requested URL: https://opencode.21tunnel.com (username: opencode)"
                   echo "Check the 'Tunnel active' line below for the URL actually assigned."
@@ -86,7 +88,7 @@ jobs:
                   while (( SECONDS < end_time )); do
                       started=$SECONDS
                       timeout $((end_time - SECONDS)) \
-                          mytunnel http 49374 --subdomain opencode --token-file "$token_file"
+                          mytunnel http 49374 --subdomain opencode
                       status=$?
                       (( status == 124 )) && break
 
