@@ -68,8 +68,8 @@ jobs:
                   fi
 
                   # A master key cannot open tunnels, so mint a 6 hour child key.
-                  mytunnel projects create opencode "OpenCode" > /dev/null 2>&1 || true
-                  out=$(mytunnel projects keys mint opencode --ttl 6 --output-env 2>&1)
+                  # Use the default project: other projects add "-<project>" to the URL.
+                  out=$(mytunnel projects keys mint default --ttl 6 --output-env 2>&1)
                   child=$(printf '%s\n' "$out" | grep -oE "mtk_[A-Za-z0-9_-]+" | grep -v '^mtk_master_' | head -n 1)
                   if [[ -z "$child" ]]; then
                       echo "::error::Could not mint a child key."
