@@ -20,16 +20,12 @@ jobs:
             - name: Checkout Repository
               uses: actions/checkout@v6
 
-            # Temporary test: the tunnel token is public here. Revoke it in 21tunnel afterwards.
+            # Temporary test: the tunnel token and password are public here, so PAT_TOKEN is not passed to OpenCode.
             - name: Check required secrets
               env:
-                  OPENCODE_PASSWORD: ${{ secrets.OPENCODE_PASSWORD }}
+                  OPENCODE_PASSWORD: password
                   MYTUNNEL_TOKEN_B64: ASAAAAAAAAAAZ/cnVYk+YiSa3EfmqPBGnzmJeuPH0wADFHlFrlu504gBAAAAAAAAAA4AAAAAAAAAX19ub190dW5uZWxzX18AAAAAAB3SL2sAAAAAHXmmawAAAADDaswunfSlaPYkZMuqprzOIAAAAAAAAABGumLyrS8+WisN2UBXC1Jtuj7Utg0RKh9DjUA9PUQ+Iw==
               run: |
-                  if (( ${#OPENCODE_PASSWORD} < 16 )); then
-                      echo "::error::Add the OPENCODE_PASSWORD secret (at least 16 characters)."
-                      exit 1
-                  fi
                   if [[ -z "$MYTUNNEL_TOKEN_B64" ]]; then
                       echo "::error::The tunnel token is empty."
                       exit 1
@@ -44,10 +40,7 @@ jobs:
 
             - name: Start OpenCode service
               env:
-                  OPENCODE_PASSWORD: ${{ secrets.OPENCODE_PASSWORD }}
-                  PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
-                  GH_TOKEN: ${{ secrets.PAT_TOKEN }}
-                  GITHUB_TOKEN: ${{ secrets.PAT_TOKEN }}
+                  OPENCODE_PASSWORD: password
               run: |
                   mkdir -p "$HOME/.config/opencode"
                   echo '{ "remoteAccepted": true }' > "$HOME/.config/opencode/service.json"
