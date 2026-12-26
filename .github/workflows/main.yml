@@ -1,10 +1,15 @@
-name: OpenCode Remote Pairing
+name: OpenCode Remote (21tunnel)
 
 on:
     workflow_dispatch:
 
 permissions:
     contents: read
+
+# Only one run at a time, so two runs never fight over the subdomain.
+concurrency:
+    group: opencode-tunnel
+    cancel-in-progress: true
 
 jobs:
     opencode:
@@ -15,47 +20,95 @@ jobs:
             - name: Checkout Repository
               uses: actions/checkout@v6
 
-            - name: Install OpenCode
-              shell: bash
+            - name: Check required secrets
+              env:
+                  OPENCODE_PASSWORD: ${{ secrets.OPENCODE_PASSWORD }}
+                  MYTUNNEL_TOKEN_B64: ${{ secrets.MYTUNNEL_TOKEN_B64 }}
+              run: |
+                  if (( ${#OPENCODE_PASSWORD} < 16 )); then
+                      echo "::error::Add the OPENCODE_PASSWORD secret (at least 16 characters)."
+                      exit 1
+                  fi
+                  if [[ -z "$MYTUNNEL_TOKEN_B64" ]]; then
+                      echo "::error::Add the MYTUNNEL_TOKEN_B64 secret."
+                      exit 1
+                  fi
+
+            - name: Install OpenCode and 21tunnel
               run: |
                   curl -fsSL https://opencode.ai/v2/install | bash
+                  curl -fsSL https://login.21tunnel.com/install.sh | sh
                   echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
+                  echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-            - name: Configure OpenCode Remote
-              shell: bash
-              run: |
-                  mkdir -p "$HOME/.config/opencode"
-
-                  cat > "$HOME/.config/opencode/service.json" <<'EOF'
-                  {
-                      "remoteAccepted": true
-                  }
-                  EOF
-
-            - name: Start Remote Pairing
-              shell: bash
+            - name: Start OpenCode service
               env:
+                  OPENCODE_PASSWORD: ${{ secrets.OPENCODE_PASSWORD }}
                   PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
                   GH_TOKEN: ${{ secrets.PAT_TOKEN }}
                   GITHUB_TOKEN: ${{ secrets.PAT_TOKEN }}
               run: |
-                  set +e
+                  mkdir -p "$HOME/.config/opencode"
+                  echo '{ "remoteAccepted": true }' > "$HOME/.config/opencode/service.json"
 
-                  end_time=$((SECONDS + 21540))
+                  opencode service set hostname 127.0.0.1
+                  opencode service set port 49374
+                  opencode service set password "$OPENCODE_PASSWORD" > /dev/null
+                  opencode service start
 
-                  while (( SECONDS < end_time )); do
-                      echo "Generating OpenCode pairing link..."
+                  # Confirm the password is active without printing it.
+                  if [[ "$(opencode service get password)" != "$OPENCODE_PASSWORD" ]]; then
+                      echo "::error::Service password does not match the secret."
+                      exit 1
+                  fi
 
-                      output=$(opencode pair --remote 2>&1)
-                      exit_code=$?
-
-                      echo "$output"
-                      echo "Exit code: $exit_code"
-
-                      sleep 240
+                  # Never expose a server that answers without a password.
+                  code=000
+                  for _ in $(seq 1 30); do
+                      code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:49374/api/info || true)
+                      [[ "$code" != "000" ]] && break
+                      sleep 2
                   done
+                  if [[ "$code" != "401" && "$code" != "403" ]]; then
+                      echo "::error::Expected 401/403 without a password, got $code."
+                      exit 1
+                  fi
+                  echo "OpenCode is running and password protected."
 
+            - name: Run 21tunnel
+              env:
+                  MYTUNNEL_TOKEN_B64: ${{ secrets.MYTUNNEL_TOKEN_B64 }}
+              run: |
+                  token_file="$RUNNER_TEMP/mytunnel.token"
+                  (umask 077; printf '%s' "$MYTUNNEL_TOKEN_B64" | base64 -d > "$token_file")
+                  unset MYTUNNEL_TOKEN_B64
+
+                  echo "Requested URL: https://opencode.21tunnel.com (username: opencode)"
+                  echo "Check the 'Tunnel active' line below for the URL actually assigned."
+
+                  # Stop before the 6 hour job limit; restart the tunnel if it drops.
+                  end_time=$((SECONDS + 21000))
+                  failures=0
+                  while (( SECONDS < end_time )); do
+                      started=$SECONDS
+                      timeout $((end_time - SECONDS)) \
+                          mytunnel http 49374 --subdomain opencode --token-file "$token_file"
+                      status=$?
+                      (( status == 124 )) && break
+
+                      if (( SECONDS - started < 60 )); then
+                          failures=$((failures + 1))
+                      else
+                          failures=0
+                      fi
+                      if (( failures >= 5 )); then
+                          echo "::error::21tunnel failed 5 times in a row (exit $status)."
+                          exit 1
+                      fi
+                      sleep 10
+                  done
                   echo "OpenCode session completed."
+              shell: bash {0}
 
     ftp:
         runs-on: ubuntu-latest
